@@ -30,7 +30,7 @@ Minimal `model.json`:
 }
 ```
 
-Then either restart the container or, if `RELOAD_TOKEN` is set:
+Or use the admin UI at `http://localhost:8001/admin` (token from `.env`). Then either restart (`./restart.sh`) or:
 
 ```bash
 curl -X POST -H "X-Reload-Token: $RELOAD_TOKEN" http://localhost:8001/reload

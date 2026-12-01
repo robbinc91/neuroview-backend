@@ -13,12 +13,15 @@ Weights are not part of the deploy image. `MODELS_DIR` is a bind mount; `POST /r
 ## Commands
 
 ```bash
-pip install -r requirements.txt        # Install dependencies
-python main.py                          # Start server on port 8000
-pytest                                  # Run all tests
-docker compose up -d --build            # CPU deploy, empty model pack is OK
-docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+pip install -r requirements.txt
+python main.py
+pytest
+./start.sh          # docker compose up -d --build, host port 8001
+./restart.sh        # restart container
+./stop.sh
 ```
+
+Checkpoint admin UI: `GET /admin`. Writes require `X-Reload-Token`.
 
 There is no linting or formatting configuration in this project.
 

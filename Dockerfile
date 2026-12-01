@@ -27,13 +27,11 @@ RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu 
         numpy==2.4.6 \
         pydantic==2.13.4
 
-COPY main.py engine.py config.py jobs.py schemas.py validation.py logger.py ./
+COPY main.py engine.py config.py jobs.py schemas.py validation.py logger.py packs.py ./
+COPY static ./static
 
-RUN mkdir -p /app/models \
-    && adduser --disabled-password --gecos "" --uid 1000 appuser \
-    && chown -R appuser:appuser /app
-
-USER appuser
+# Root so Windows/macOS bind mounts on ./models stay writable for the admin UI.
+RUN mkdir -p /app/models
 
 EXPOSE 8000
 

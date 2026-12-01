@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NeuroView — checkpoints</title>
+  <style>
+    :root {
+      --bg: #12140f;
+      --panel: #1b1e17;
+      --line: #2c3226;
+      --ink: #e8eadf;
+      --muted: #9aa18c;
+      --accent: #c4b07a;
+      --ok: #7d9a62;
+      --warn: #c48a4a;
+      --bad: #b85c4a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 14px/1.45 "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      align-items: flex-end;
+      padding: 28px 32px 16px;
+      border-bottom: 1px solid var(--line);
+    }
+    h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: 0.04em; }
+    .sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
+    nav { display: flex; gap: 8px; padding: 16px 32px 0; }
+    nav button {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid var(--line);
+      padding: 8px 14px;
+      cursor: pointer;
+    }
+    nav button.on { color: var(--bg); background: var(--accent); border-color: var(--accent); }
+    main { padding: 20px 32px 48px; max-width: 1100px; }
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      padding: 18px;
+      margin-bottom: 16px;
+    }
+    label { display: block; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 6px; }
+    input[type=text], input[type=password], input[type=file] {
+      width: 100%;
+      max-width: 420px;
+      background: #10120d;
+      color: var(--ink);
+      border: 1px solid var(--line);
+      padding: 8px 10px;
+    }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 13px; vertical-align: top; }
+    th { color: var(--muted); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
+    .pill { display: inline-block; padding: 1px 8px; border: 1px solid var(--line); font-size: 11px; }
+    .ok { color: var(--ok); }
+    .warn { color: var(--warn); }
+    .bad { color: var(--bad); }
+    button.act {
+      background: var(--accent);
+      color: #15170f;
+      border: 0;
+      padding: 8px 14px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button.ghost, button.danger {
+      background: transparent;
+      color: var(--ink);
+      border: 1px solid var(--line);
+      padding: 6px 10px;
+      cursor: pointer;
+    }
+    button.danger { color: var(--bad); border-color: var(--bad); }
+    .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin: 12px 0; }
+    .msg { margin-top: 12px; color: var(--muted); white-space: pre-wrap; }
+    .hidden { display: none; }
+    code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--accent); }
+    pre { background: #10120d; padding: 12px; overflow: auto; font-size: 12px; border: 1px solid var(--line); }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>NeuroView checkpoints</h1>
+      <div class="sub">Manage model packs on this server. Inference API stays at <code>/models</code>, <code>/jobs</code>, <code>/predict</code>.</div>
+    </div>
+    <div>
+      <label for="token">Reload token</label>
+      <input id="token" type="password" placeholder="RELOAD_TOKEN from .env" autocomplete="off" />
+    </div>
+  </header>
+  <nav>
+    <button class="on" data-view="packs">Packs</button>
+    <button data-view="upload">Upload</button>
+    <button data-view="server">Server</button>
+  </nav>
+  <main>
+    <section id="view-packs">
+      <div class="panel">
+        <div class="row">
+          <button class="act" id="refresh">Refresh</button>
+          <button class="ghost" id="reload">Reload into engine</button>
+        </div>
+        <div id="packs-msg" class="msg"></div>
+        <table>
+          <thead>
+            <tr>
+              <th>Id</th>
+              <th>Name</th>
+              <th>Engine</th>
+              <th>Checkpoint</th>
+              <th>Loaded</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="pack-rows">
+            <tr><td colspan="6" class="sub">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section id="view-upload" class="hidden">
+      <div class="panel">
+        <p class="sub">Upload a folder as a zip (must include <code>model.json</code>) or the individual files. The model id becomes <code>models/&lt;id&gt;/</code>.</p>
+        <div class="row">
+          <div>
+            <label for="model-id">Model id</label>
+            <input id="model-id" type="text" placeholder="unet_brain_v1" />
+          </div>
+        </div>
+        <div class="row">
+          <div>
+            <label for="files">Files or .zip</label>
+            <input id="files" type="file" multiple />
+          </div>
+        </div>
+        <button class="act" id="upload">Install pack</button>
+        <div id="upload-msg" class="msg"></div>
+      </div>
+    </section>
+    <section id="view-server" class="hidden">
+      <div class="panel">
+        <p class="sub">Process control is on the host, not in this page. From the backend repo:</p>
+        <pre>./start.sh
+./restart.sh
+./stop.sh
+./logs.sh
+./status.sh</pre>
+        <div id="health-msg" class="msg"></div>
+        <pre id="health-json">{}</pre>
+      </div>
+    </section>
+  </main>
+  <script>
+    const tokenEl = document.getElementById("token");
+    tokenEl.value = sessionStorage.getItem("nv_token") || "";
+    tokenEl.addEventListener("change", () => sessionStorage.setItem("nv_token", tokenEl.value));
+
+    const headers = () => {
+      const h = { "X-Reload-Token": tokenEl.value || "" };
+      return h;
+    };
+
+    document.querySelectorAll("nav button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("nav button").forEach((b) => b.classList.remove("on"));
+        btn.classList.add("on");
+        const view = btn.dataset.view;
+        ["packs", "upload", "server"].forEach((id) => {
+          document.getElementById("view-" + id).classList.toggle("hidden", id !== view);
+        });
+        if (view === "server") loadHealth();
+        if (view === "packs") loadPacks();
+      });
+    });
+
+    async function loadPacks() {
+      const msg = document.getElementById("packs-msg");
+      const body = document.getElementById("pack-rows");
+      msg.textContent = "";
+      try {
+        const res = await fetch("/admin/api/packs", { headers: headers() });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || data.error || res.statusText);
+        const packs = data.packs || [];
+        if (!packs.length) {
+          body.innerHTML = '<tr><td colspan="6" class="sub">No packs on disk. Use Upload or copy files into models/.</td></tr>';
+          return;
+        }
+        body.innerHTML = packs.map((p) => {
+          const ck = p.checkpoint_name
+            ? (p.checkpoint_present ? p.checkpoint_name : p.checkpoint_name + " missing")
+            : "—";
+          const ckClass = !p.checkpoint_name ? "" : (p.checkpoint_present ? "ok" : "bad");
+          return `<tr>
+            <td><code>${p.id}</code></td>
+            <td>${p.name || p.id}</td>
+            <td>${p.engine || "—"} / ${p.method || "—"}</td>
+            <td class="${ckClass}">${ck}</td>
+            <td>${p.loaded ? '<span class="pill ok">loaded</span>' : '<span class="pill warn">on disk</span>'}</td>
+            <td><button class="danger" data-del="${p.id}">Delete</button></td>
+          </tr>`;
+        }).join("");
+        body.querySelectorAll("[data-del]").forEach((btn) => {
+          btn.addEventListener("click", () => delPack(btn.dataset.del));
+        });
+      } catch (err) {
+        body.innerHTML = '<tr><td colspan="6" class="bad">Failed to list packs</td></tr>';
+        msg.textContent = String(err.message || err);
+      }
+    }
+
+    async function delPack(id) {
+      if (!confirm("Delete pack " + id + " from disk?")) return;
+      const msg = document.getElementById("packs-msg");
+      try {
+        const res = await fetch("/admin/api/packs/" + encodeURIComponent(id), {
+          method: "DELETE",
+          headers: headers(),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || data.error || res.statusText);
+        msg.textContent = "Deleted " + id;
+        loadPacks();
+      } catch (err) {
+        msg.textContent = String(err.message || err);
+      }
+    }
+
+    document.getElementById("refresh").addEventListener("click", loadPacks);
+    document.getElementById("reload").addEventListener("click", async () => {
+      const msg = document.getElementById("packs-msg");
+      try {
+        const res = await fetch("/reload", { method: "POST", headers: headers() });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || data.error || res.statusText);
+        msg.textContent = "Engine loaded " + data.loaded_models + " model(s) on " + data.device;
+        loadPacks();
+      } catch (err) {
+        msg.textContent = String(err.message || err);
+      }
+    });
+
+    document.getElementById("upload").addEventListener("click", async () => {
+      const msg = document.getElementById("upload-msg");
+      const id = document.getElementById("model-id").value.trim();
+      const input = document.getElementById("files");
+      if (!id) { msg.textContent = "Model id is required."; return; }
+      if (!input.files.length) { msg.textContent = "Choose files or a zip."; return; }
+      const form = new FormData();
+      form.append("model_id", id);
+      for (const file of input.files) form.append("files", file, file.name);
+      msg.textContent = "Uploading…";
+      try {
+        const res = await fetch("/admin/api/packs", { method: "POST", headers: headers(), body: form });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || data.error || res.statusText);
+        msg.textContent = "Installed " + data.id + ". Loaded models: " + data.loaded_models;
+      } catch (err) {
+        msg.textContent = String(err.message || err);
+      }
+    });
+
+    async function loadHealth() {
+      try {
+        const res = await fetch("/health");
+        const data = await res.json();
+        document.getElementById("health-json").textContent = JSON.stringify(data, null, 2);
+        document.getElementById("health-msg").textContent = data.ready
+          ? "Inference ready (" + data.loaded_models + " loaded, " + data.device + ")"
+          : "API up, no loaded checkpoints yet";
+      } catch (err) {
+        document.getElementById("health-msg").textContent = String(err.message || err);
+      }
+    }
+
+    loadPacks();
+  </script>
+</body>
+</html>

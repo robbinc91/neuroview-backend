@@ -445,6 +445,71 @@ def test_reload_rejects_bad_token():
         mainmod.settings = previous
 
 
+def test_admin_page_served():
+    client = TestClient(app)
+    response = client.get("/admin")
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+    assert b"NeuroView checkpoints" in response.content
+
+
+def test_admin_list_packs():
+    client = TestClient(app)
+    response = client.get("/admin/api/packs")
+    assert response.status_code == 200
+    body = response.json()
+    assert "packs" in body
+    assert "admin_enabled" in body
+
+
+def test_admin_install_requires_token(tmp_path):
+    import main as mainmod
+    from dataclasses import replace
+
+    previous = mainmod.settings
+    previous_dir = engine.models_dir
+    try:
+        mainmod.settings = replace(previous, reload_token="secret")
+        engine.models_dir = str(tmp_path)
+        client = TestClient(app)
+        files = {
+            "files": ("model.json", b'{"checkpoint_name":"w.pt","engine":"torch","method":"segmentation"}', "application/json"),
+        }
+        response = client.post("/admin/api/packs", data={"model_id": "t1"}, files=files)
+        assert response.status_code == 401
+    finally:
+        mainmod.settings = previous
+        engine.models_dir = previous_dir
+
+
+def test_admin_install_and_delete_pack(tmp_path):
+    import main as mainmod
+    from dataclasses import replace
+
+    previous = mainmod.settings
+    previous_dir = engine.models_dir
+    try:
+        mainmod.settings = replace(previous, reload_token="secret")
+        engine.models_dir = str(tmp_path)
+        client = TestClient(app)
+        headers = {"X-Reload-Token": "secret"}
+        files = [
+            ("files", ("model.json", b'{"checkpoint_name":"w.pt","engine":"torch","method":"segmentation"}', "application/json")),
+            ("files", ("w.pt", b"not-real-weights", "application/octet-stream")),
+        ]
+        created = client.post("/admin/api/packs", data={"model_id": "t1"}, files=files, headers=headers)
+        assert created.status_code == 200, created.text
+        assert (tmp_path / "t1" / "model.json").is_file()
+        listed = client.get("/admin/api/packs").json()["packs"]
+        assert any(p["id"] == "t1" for p in listed)
+        deleted = client.delete("/admin/api/packs/t1", headers=headers)
+        assert deleted.status_code == 200
+        assert not (tmp_path / "t1").exists()
+    finally:
+        mainmod.settings = previous
+        engine.models_dir = previous_dir
+
+
 def test_reload_scans_empty_dir(tmp_path):
     import main as mainmod
     from dataclasses import replace

@@ -5,8 +5,8 @@ services:
       dockerfile: Dockerfile
     image: neuroview-backend:cpu
     ports:
-      # Host port (default 8001) → uvicorn inside the container always listens on 8000.
-      - "${HOST_PORT:-8001}:8000"
+      # All host interfaces (LAN), not 127.0.0.1. Other PCs use http://<this-pc-ip>:8001
+      - "0.0.0.0:${HOST_PORT:-8001}:8000"
     environment:
       MODELS_DIR: /app/models
       HOST: 0.0.0.0

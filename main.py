@@ -6,7 +6,8 @@ import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from io import BytesIO
-from typing import Optional, Union
+from pathlib import Path
+from typing import List, Optional, Union
 from uuid import uuid4
 from collections import defaultdict, deque
 
@@ -15,7 +16,7 @@ import numpy as np
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from config import settings
 from engine import InferenceEngine
@@ -38,7 +39,10 @@ from schemas import (
     PredictJsonRequest,
     VersionResponse,
 )
+from packs import PackError, delete_pack, install_files, install_zip, list_packs
 from validation import parse_affine, parse_dimensions, parse_raw_volume, validate_model_id
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 log = get_logger(__name__)
 
@@ -104,14 +108,18 @@ def _exempt_from_rate_limit(request: Request) -> bool:
     """Job polling is every 600ms for up to 5 minutes; do not count it against the cap."""
     if request.method in ("OPTIONS",):
         return True
-    path = request.url.path.rstrip("/")
+    path = request.url.path.rstrip("/") or "/"
     if request.method == "GET" and (
         path.startswith("/jobs/") or path in ("/health", "/version")
     ):
         return True
     if request.method == "DELETE" and path.startswith("/jobs/"):
         return True
-    if request.method == "POST" and path == "/reload":
+    if request.method == "POST" and path in ("/reload", "/admin/api/packs"):
+        return True
+    if request.method == "GET" and (path in ("/", "/admin") or path.startswith("/admin/")):
+        return True
+    if request.method == "DELETE" and path.startswith("/admin/api/packs"):
         return True
     return False
 
@@ -141,6 +149,22 @@ async def rate_limit_middleware(request: Request, call_next):
 def _error(status_code: int, error: str, detail: str, request: Request) -> JSONResponse:
     payload = ErrorResponse(error=error, detail=detail, request_id=request.state.request_id)
     return JSONResponse(status_code=status_code, content=payload.model_dump())
+
+
+def _require_admin_token(request: Request) -> Optional[JSONResponse]:
+    if not settings.reload_token:
+        return _error(403, "Admin locked", "Set RELOAD_TOKEN in .env to enable checkpoint writes", request)
+    provided = request.headers.get("X-Reload-Token", "")
+    if provided != settings.reload_token:
+        return _error(401, "Unauthorized", "Invalid or missing X-Reload-Token", request)
+    return None
+
+
+async def _reload_engine(request: Request) -> Union[int, JSONResponse]:
+    async with _jobs_lock:
+        if _running_jobs > 0:
+            return _error(409, "Busy", "Cannot reload while inference jobs are running", request)
+        return await asyncio.to_thread(engine.reload)
 
 
 def _serialize_models() -> list[dict]:
@@ -262,6 +286,74 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     return _error(400, "Invalid request", str(exc), request)
 
 
+@app.get("/")
+@app.get("/admin")
+def admin_page():
+    page = STATIC_DIR / "admin.html"
+    if not page.is_file():
+        return JSONResponse({"error": "Admin UI missing", "detail": str(page)}, status_code=500)
+    return FileResponse(page, media_type="text/html")
+
+
+@app.get("/admin/api/packs")
+def admin_list_packs():
+    return {
+        "models_dir": engine.models_dir,
+        "admin_enabled": bool(settings.reload_token),
+        "loaded_models": len(engine.loaded_models),
+        "packs": list_packs(engine.models_dir, engine.loaded_models.keys()),
+    }
+
+
+@app.post("/admin/api/packs")
+async def admin_install_pack(
+    request: Request,
+    model_id: str = Form(...),
+    files: List[UploadFile] = File(...),
+):
+    denied = _require_admin_token(request)
+    if denied:
+        return denied
+    payloads: list[tuple[str, bytes]] = []
+    total = 0
+    for upload in files:
+        content = await upload.read()
+        total += len(content)
+        if total > settings.max_upload_bytes:
+            return _error(413, "Payload too large", "Upload exceeds configured maximum size", request)
+        payloads.append((upload.filename or "upload.bin", content))
+    try:
+        if len(payloads) == 1 and payloads[0][0].lower().endswith(".zip"):
+            installed = install_zip(engine.models_dir, model_id, payloads[0][1], settings.max_upload_bytes)
+        else:
+            installed = install_files(engine.models_dir, model_id, payloads)
+    except PackError as exc:
+        return _error(400, "Invalid pack", str(exc), request)
+
+    loaded = await _reload_engine(request)
+    if isinstance(loaded, JSONResponse):
+        return loaded
+    return {"status": "ok", "id": installed, "loaded_models": loaded, "device": engine.device}
+
+
+@app.delete("/admin/api/packs/{model_id}")
+async def admin_delete_pack(model_id: str, request: Request):
+    denied = _require_admin_token(request)
+    if denied:
+        return denied
+    try:
+        delete_pack(engine.models_dir, model_id)
+    except PackError as exc:
+        return _error(400, "Invalid pack", str(exc), request)
+    except FileNotFoundError:
+        return _error(404, "Pack not found", f"Pack '{model_id}' not found", request)
+
+    loaded = await _reload_engine(request)
+    if isinstance(loaded, JSONResponse):
+        return loaded
+    return {"status": "ok", "id": model_id, "loaded_models": loaded}
+
+
 @app.get("/models")
 def list_models():
     """Return available models in frontend-compatible array shape."""
@@ -297,17 +389,15 @@ def version():
 @app.post("/reload")
 async def reload_models(request: Request):
     """Rescan MODELS_DIR. Disabled unless RELOAD_TOKEN is set. Use after dropping checkpoints."""
-    if not settings.reload_token:
-        return _error(404, "Not found", "Reload is disabled (set RELOAD_TOKEN to enable)", request)
-    provided = request.headers.get("X-Reload-Token", "")
-    if provided != settings.reload_token:
-        return _error(401, "Unauthorized", "Invalid reload token", request)
+    denied = _require_admin_token(request)
+    if denied:
+        if denied.status_code == 403:
+            return _error(404, "Not found", "Reload is disabled (set RELOAD_TOKEN to enable)", request)
+        return denied
 
-    async with _jobs_lock:
-        if _running_jobs > 0:
-            return _error(409, "Busy", "Cannot reload while inference jobs are running", request)
-        loaded = await asyncio.to_thread(engine.reload)
-
+    loaded = await _reload_engine(request)
+    if isinstance(loaded, JSONResponse):
+        return loaded
     return {
         "status": "ok",
         "loaded_models": loaded,

@@ -37,27 +37,36 @@ This service is designed to be **frontend-agnostic**, serving segmentation masks
 ### CPU (bring-up, no weights yet)
 
 ```bash
-cp .env.example .env
-docker compose up -d --build
+cp .env.example .env   # already has HOST_PORT=8001 and RELOAD_TOKEN
+./start.sh
 curl http://localhost:8001/health
-# {"status":"ok","loaded_models":0,"ready":false,...}
 ```
 
-Docker publishes **8001** on the host (`HOST_PORT` in `.env`) so it does not collide with a local `python main.py` on 8000. Point NeuroScan at `http://<host>:8001`. `/models` will be `[]` until a checkpoint is mounted.
+| Script | What it does |
+| --- | --- |
+| `./start.sh` | `docker compose up -d --build` |
+| `./restart.sh` | restart the running container (no rebuild) |
+| `./rebuild.sh` | rebuild image and start |
+| `./stop.sh` | `docker compose down` |
+| `./logs.sh` | follow container logs |
+| `./status.sh` | `compose ps` + `/health` |
+| `./start-gpu.sh` | same as start, GPU image |
+
+Docker publishes **8001** (`HOST_PORT` in `.env`). Point NeuroScan at `http://<this-pc-ip>:8001`. Checkpoint UI: `http://<this-pc-ip>:8001/admin` (paste `RELOAD_TOKEN`).
 
 ### GPU (when you have real 3D models)
 
 Host needs [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html).
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+./start-gpu.sh
 ```
 
 `GET /health` should show `"device": "cuda"`.
 
 ### Add checkpoints later
 
-Copy a folder into `models/` (see `models/README.md`). Then either restart the container, or set `RELOAD_TOKEN` in `.env` and:
+Open **http://localhost:8001/admin** (Packs / Upload / Server). Upload a zip or `model.json` + weight file, then Reload. Or copy a folder into `models/` (see `models/README.md`) and reload.
 
 ```bash
 curl -X POST -H "X-Reload-Token: $RELOAD_TOKEN" http://localhost:8001/reload
