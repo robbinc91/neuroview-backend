@@ -6,10 +6,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 NeuroView Backend is a FastAPI-based inference server that serves as the backend for the NeuroScan AI desktop application. It accepts raw voxel buffers over a REST API, runs them through PyTorch or TensorFlow/Keras models, and returns segmentation masks as NIfTI files.
 
-The frontend-backend contract is specified in `BACKEND_SPEC.md`. Key points:
-- Frontend sends `GET /models` to discover available models, then `POST /predict` with multipart form data
-- Input: raw binary voxel buffer (no NIfTI header) + JSON dimensions + model_id
-- Output: gzip-compressed NIfTI (`application/octet-stream`) segmentation mask
+The frontend-backend contract is specified in `BACKEND_SPEC.md`. The desktop app prefers `POST /jobs` (poll + result) and falls back to `POST /predict`.
+
+Weights are not part of the deploy image. `MODELS_DIR` is a bind mount; `POST /reload` (token-gated) rescans it.
 
 ## Commands
 
@@ -17,7 +16,8 @@ The frontend-backend contract is specified in `BACKEND_SPEC.md`. Key points:
 pip install -r requirements.txt        # Install dependencies
 python main.py                          # Start server on port 8000
 pytest                                  # Run all tests
-pytest tests/test_api_contract.py -k test_models_returns_array_shape  # Run a single test
+docker compose up -d --build            # CPU deploy, empty model pack is OK
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
 ```
 
 There is no linting or formatting configuration in this project.

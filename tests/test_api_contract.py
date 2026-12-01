@@ -415,3 +415,52 @@ def test_get_model_not_found():
     response = client.get("/models/nonexistent")
     assert response.status_code == 404
     assert response.json()["error"] == "Unknown model"
+
+
+def test_health_includes_deploy_fields():
+    client = TestClient(app)
+    body = client.get("/health").json()
+    assert "ready" in body
+    assert "device" in body
+    assert "models_dir" in body
+
+
+def test_reload_disabled_without_token():
+    client = TestClient(app)
+    response = client.post("/reload")
+    assert response.status_code == 404
+
+
+def test_reload_rejects_bad_token():
+    import main as mainmod
+    from dataclasses import replace
+
+    previous = mainmod.settings
+    try:
+        mainmod.settings = replace(previous, reload_token="secret")
+        client = TestClient(app)
+        response = client.post("/reload", headers={"X-Reload-Token": "wrong"})
+        assert response.status_code == 401
+    finally:
+        mainmod.settings = previous
+
+
+def test_reload_scans_empty_dir(tmp_path):
+    import main as mainmod
+    from dataclasses import replace
+
+    previous = mainmod.settings
+    previous_dir = engine.models_dir
+    try:
+        mainmod.settings = replace(previous, reload_token="secret")
+        engine.models_dir = str(tmp_path)
+        client = TestClient(app)
+        response = client.post("/reload", headers={"X-Reload-Token": "secret"})
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] == "ok"
+        assert body["loaded_models"] == 0
+        assert body["models_dir"] == str(tmp_path)
+    finally:
+        mainmod.settings = previous
+        engine.models_dir = previous_dir

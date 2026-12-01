@@ -43,7 +43,7 @@ from validation import parse_affine, parse_dimensions, parse_raw_volume, validat
 log = get_logger(__name__)
 
 # --- LIFECYCLE MANAGEMENT ---
-engine = InferenceEngine()
+engine = InferenceEngine(models_dir=settings.models_dir)
 rate_buckets = defaultdict(deque)
 _running_jobs = 0
 _jobs_lock = asyncio.Lock()
@@ -110,6 +110,8 @@ def _exempt_from_rate_limit(request: Request) -> bool:
     ):
         return True
     if request.method == "DELETE" and path.startswith("/jobs/"):
+        return True
+    if request.method == "POST" and path == "/reload":
         return True
     return False
 
@@ -277,12 +279,41 @@ def get_model(model_id: str, request: Request):
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "loaded_models": len(engine.metadata_store)}
+    loaded = len(engine.metadata_store)
+    return {
+        "status": "ok",
+        "loaded_models": loaded,
+        "ready": loaded > 0,
+        "device": engine.device,
+        "models_dir": engine.models_dir,
+    }
 
 
 @app.get("/version", response_model=VersionResponse)
 def version():
     return VersionResponse(version=settings.backend_version, model_pack_version=settings.model_pack_version)
+
+
+@app.post("/reload")
+async def reload_models(request: Request):
+    """Rescan MODELS_DIR. Disabled unless RELOAD_TOKEN is set. Use after dropping checkpoints."""
+    if not settings.reload_token:
+        return _error(404, "Not found", "Reload is disabled (set RELOAD_TOKEN to enable)", request)
+    provided = request.headers.get("X-Reload-Token", "")
+    if provided != settings.reload_token:
+        return _error(401, "Unauthorized", "Invalid reload token", request)
+
+    async with _jobs_lock:
+        if _running_jobs > 0:
+            return _error(409, "Busy", "Cannot reload while inference jobs are running", request)
+        loaded = await asyncio.to_thread(engine.reload)
+
+    return {
+        "status": "ok",
+        "loaded_models": loaded,
+        "device": engine.device,
+        "models_dir": engine.models_dir,
+    }
 
 
 @app.post("/predict")
@@ -511,4 +542,9 @@ async def cancel_job(job_id: str, request: Request):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(
+        app,
+        host=settings.host,
+        port=settings.port,
+        timeout_keep_alive=settings.inference_timeout_seconds + 10,
+    )

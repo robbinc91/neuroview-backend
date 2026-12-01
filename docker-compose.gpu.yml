@@ -1,0 +1,11 @@
+# Overlay: docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.gpu
+    image: neuroview-backend:gpu
+    gpus: all
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility

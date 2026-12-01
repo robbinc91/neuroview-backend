@@ -23,12 +23,64 @@ This service is designed to be **frontend-agnostic**, serving segmentation masks
 
 ---
 
+## 🚀 Deploy (recommended)
+
+**Do not put checkpoints in the image.** The container is the API; `models/` is a bind mount. You can ship today with an empty pack and drop `.pt` / `.pth` files later without rebuilding.
+
+| Option | When to use |
+| --- | --- |
+| **Docker Compose + volume (this repo)** | Default. Local, a GPU VM (RunPod / Lambda / GCE), or any host with Docker. |
+| Bake weights into the image | Avoid. Multi-GB rebuilds every time a model changes. |
+| Railway / Render / Fly free tier | Poor fit: no GPU, small request bodies, short timeouts. |
+| Download from S3 on boot | Optional later; same `MODELS_DIR` layout. |
+
+### CPU (bring-up, no weights yet)
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+curl http://localhost:8001/health
+# {"status":"ok","loaded_models":0,"ready":false,...}
+```
+
+Docker publishes **8001** on the host (`HOST_PORT` in `.env`) so it does not collide with a local `python main.py` on 8000. Point NeuroScan at `http://<host>:8001`. `/models` will be `[]` until a checkpoint is mounted.
+
+### GPU (when you have real 3D models)
+
+Host needs [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html).
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+```
+
+`GET /health` should show `"device": "cuda"`.
+
+### Add checkpoints later
+
+Copy a folder into `models/` (see `models/README.md`). Then either restart the container, or set `RELOAD_TOKEN` in `.env` and:
+
+```bash
+curl -X POST -H "X-Reload-Token: $RELOAD_TOKEN" http://localhost:8001/reload
+```
+
+Use **one Uvicorn worker** (already set in the Dockerfile). Jobs and loaded models live in process memory.
+
+### Local Python (dev)
+
+```bash
+pip install -r requirements.txt
+python main.py
+```
+
+---
+
 ## 🛠️ Installation
 
 ### Prerequisites
 
-* Python 3.9+
-* CUDA Toolkit (optional, for GPU acceleration)
+* Python 3.11+
+* Docker (for deploy)
+* NVIDIA driver + Container Toolkit (optional, GPU image)
 
 ### Setup
 
@@ -224,8 +276,9 @@ Same multipart body as `POST /predict`. The app posts here first and falls back 
 
 | Endpoint | Description |
 |---|---|
-| `GET /health` | `{"status": "ok", "loaded_models": N}` |
+| `GET /health` | `{"status": "ok", "loaded_models": N, "ready": bool, "device": "cpu\|cuda", "models_dir": "..."}` — `status` is `ok` even with zero models so the container can boot before checkpoints exist |
 | `GET /version` | `{"service": "neuroview-backend", "version": "1.0.0", "model_pack_version": "dev"}` |
+| `POST /reload` | Rescan `MODELS_DIR`. Requires header `X-Reload-Token` matching `RELOAD_TOKEN`. `404` if the token is unset |
 
 
 

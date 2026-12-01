@@ -21,11 +21,9 @@ class InferenceEngine:
         self.loaded_models: Dict[str, Any] = {}
         self.metadata_store: Dict[str, ModelMetadata] = {}
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
-        log.info("Engine initialized on %s", self.device.upper())
+        log.info("Engine initialized on %s (models_dir=%s)", self.device.upper(), self.models_dir)
 
     def load_all_models(self):
-        # ... (Same directory scanning logic as before) ...
-        # Copy the scanning logic from the previous response
         if not os.path.exists(self.models_dir):
             os.makedirs(self.models_dir)
             return
@@ -33,6 +31,8 @@ class InferenceEngine:
         log.info("Scanning '%s' for models...", self.models_dir)
         
         for folder_name in os.listdir(self.models_dir):
+            if folder_name.startswith("."):
+                continue
             folder_path = os.path.join(self.models_dir, folder_name)
             config_path = os.path.join(folder_path, "model.json")
 
@@ -45,7 +45,11 @@ class InferenceEngine:
                     checkpoint_path = os.path.join(folder_path, meta.checkpoint_name)
 
                     if not os.path.exists(checkpoint_path):
-                        log.error("Checkpoint missing for %s", folder_name)
+                        log.warning(
+                            "Skipping %s: checkpoint '%s' not found (drop weights later, then POST /reload)",
+                            folder_name,
+                            meta.checkpoint_name,
+                        )
                         continue
 
                     if meta.engine == ModelEngine.KERAS:
@@ -58,6 +62,19 @@ class InferenceEngine:
 
                 except Exception as e:
                     log.exception("Error loading %s: %s", folder_name, e)
+
+        log.info("Model scan complete: %d loaded from %s", len(self.loaded_models), self.models_dir)
+
+    def reload(self) -> int:
+        """Drop in-memory models and scan MODELS_DIR again. Safe to call with no checkpoints yet."""
+        self.loaded_models.clear()
+        self.metadata_store.clear()
+        self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        log.info("Reloading models from %s on %s", self.models_dir, self.device.upper())
+        self.load_all_models()
+        return len(self.loaded_models)
 
     def _dynamic_import(self, folder_path: str, filename: str, object_name: str):
         """Helper to load a class/function from a file dynamically."""

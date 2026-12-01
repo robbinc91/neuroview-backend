@@ -1,0 +1,44 @@
+# GPU image. Checkpoints are still mounted at runtime, not copied in.
+# Host needs NVIDIA Container Toolkit. PyTorch CUDA libs come from the pip wheel.
+FROM python:3.11-slim-bookworm
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    MODELS_DIR=/app/models \
+    HOST=0.0.0.0 \
+    PORT=8000 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    NVIDIA_VISIBLE_DEVICES=all \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility
+
+WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+ARG TORCH_VERSION=2.12.0
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cu124 \
+        torch==${TORCH_VERSION} \
+    && pip install --no-cache-dir \
+        fastapi==0.136.3 \
+        uvicorn==0.48.0 \
+        python-multipart==0.0.30 \
+        nibabel==5.4.2 \
+        numpy==2.4.6 \
+        pydantic==2.13.4
+
+COPY main.py engine.py config.py jobs.py schemas.py validation.py logger.py ./
+
+RUN mkdir -p /app/models \
+    && adduser --disabled-password --gecos "" --uid 1000 appuser \
+    && chown -R appuser:appuser /app
+
+USER appuser
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"
+
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--timeout-keep-alive", "310"]

@@ -12,4 +12,18 @@ build/
 .DS_Store
 
 # Environment
-*.env
+.env
+.env.local
+.env.*
+!.env.example
+
+# Model weights — mount at deploy time, do not commit
+models/**/*.pt
+models/**/*.pth
+models/**/*.bin
+models/**/*.h5
+models/**/*.ckpt
+models/**/*.onnx
+models/**/*.safetensors
+models/**/*.pkl
+models/**/*.pth.tar

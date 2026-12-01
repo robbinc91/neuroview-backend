@@ -1,0 +1,25 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: neuroview-backend:cpu
+    ports:
+      # Host port (default 8001) → uvicorn inside the container always listens on 8000.
+      - "${HOST_PORT:-8001}:8000"
+    environment:
+      MODELS_DIR: /app/models
+      HOST: 0.0.0.0
+      PORT: "8000"
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-*}
+      BACKEND_VERSION: ${BACKEND_VERSION:-1.0.0}
+      MODEL_PACK_VERSION: ${MODEL_PACK_VERSION:-dev}
+      INFERENCE_TIMEOUT_SECONDS: ${INFERENCE_TIMEOUT_SECONDS:-300}
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-536870912}
+      MAX_VOXELS: ${MAX_VOXELS:-78643200}
+      MAX_CONCURRENT_JOBS: ${MAX_CONCURRENT_JOBS:-2}
+      RELOAD_TOKEN: ${RELOAD_TOKEN:-}
+    volumes:
+      # Drop checkpoints here later. Empty dir is valid — /health is still ok.
+      - ${MODELS_HOST_DIR:-./models}:/app/models
+    restart: unless-stopped
