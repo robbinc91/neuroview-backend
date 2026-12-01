@@ -2,12 +2,14 @@ import base64
 import gzip
 import io
 import json
+import threading
 import time
 
 import nibabel as nib
 import numpy as np
 from fastapi.testclient import TestClient
 
+from jobs import clear_jobs
 from main import app, engine
 from schemas import ModelEngine, ModelMetadata, ModelMethod
 
@@ -170,9 +172,59 @@ def test_predict_json_rejects_unknown_model():
     assert response.status_code == 404
 
 
-# ---- jobs API tests ----
+# ---- jobs API tests (NeuroScan multipart contract) ----
+
+_IDENTITY_AFFINE = [
+    1, 0, 0, 0,
+    0, 1, 0, 0,
+    0, 0, 1, 0,
+    0, 0, 0, 1,
+]
+
+
+def _raw_volume(dims):
+    volume = np.zeros(dims, dtype=np.float32)
+    volume[1:3, 1:3, 1:2] = 1.0
+    return volume.tobytes()
+
+
+def _geometry(dims, affine=None):
+    return json.dumps({
+        "dimensions": dims,
+        "affine_row_major": affine if affine is not None else _IDENTITY_AFFINE,
+        "space": "RAS",
+        "notes": "test",
+    })
+
+
+def _post_job(client, model_id, dims=(8, 8, 4), geometry=None):
+    data = {
+        "dimensions": json.dumps(list(dims)),
+        "model_id": model_id,
+    }
+    if geometry is not None:
+        data["geometry"] = geometry
+    return client.post(
+        "/jobs",
+        files={"file": ("volume.raw", _raw_volume(dims), "application/octet-stream")},
+        data=data,
+    )
+
+
+def _wait_job(client, job_id, timeout=5.0):
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        last = client.get(f"/jobs/{job_id}")
+        status = last.json().get("status")
+        if status in ("completed", "failed", "cancelled"):
+            return last
+        time.sleep(0.05)
+    return last
+
 
 def test_submit_job_returns_job_id():
+    clear_jobs()
     model_id = _seed_segmentation_model()
     client = TestClient(app)
 
@@ -181,36 +233,26 @@ def test_submit_job_returns_job_id():
 
     engine.run_inference = _fake
 
-    response = client.post(
-        "/jobs",
-        json={
-            "file_base64": _make_b64_volume([8, 8, 4]),
-            "dimensions": [8, 8, 4],
-            "model_id": model_id,
-        },
-    )
+    response = _post_job(client, model_id)
     assert response.status_code == 200
     body = response.json()
     assert "job_id" in body
-    assert body["status"] == "running"
+    assert body["id"] == body["job_id"]
+    assert body["status"] in ("queued", "running")
     assert body["model_id"] == model_id
+    assert "progress" in body
 
 
 def test_submit_job_rejects_unknown_model():
+    clear_jobs()
     client = TestClient(app)
 
-    response = client.post(
-        "/jobs",
-        json={
-            "file_base64": _make_b64_volume([8, 8, 4]),
-            "dimensions": [8, 8, 4],
-            "model_id": "nonexistent",
-        },
-    )
+    response = _post_job(client, "nonexistent")
     assert response.status_code == 404
 
 
-def test_get_job_completed_returns_result():
+def test_get_job_completed_returns_result_url_and_nifti():
+    clear_jobs()
     model_id = _seed_segmentation_model()
     client = TestClient(app)
 
@@ -219,34 +261,84 @@ def test_get_job_completed_returns_result():
 
     engine.run_inference = _fake
 
-    response = client.post(
-        "/jobs",
-        json={
-            "file_base64": _make_b64_volume([8, 8, 4]),
-            "dimensions": [8, 8, 4],
-            "model_id": model_id,
-        },
-    )
+    response = _post_job(client, model_id)
     job_id = response.json()["job_id"]
-
-    # Wait for background task to finish
-    for _ in range(50):
-        time.sleep(0.1)
-        r = client.get(f"/jobs/{job_id}")
-        if r.json()["status"] in ("completed", "failed"):
-            break
-
-    body = r.json()
+    poll = _wait_job(client, job_id)
+    body = poll.json()
     assert body["status"] == "completed"
-    assert body["result_nifti_base64"] is not None
+    assert body["progress"] == 100
+    assert body["result_url"] == f"/jobs/{job_id}/result"
 
-    # Verify the base64 result is valid NIfTI
-    nifti_bytes = base64.b64decode(body["result_nifti_base64"])
-    with io.BytesIO(nifti_bytes) as bio:
+    result = client.get(body["result_url"])
+    assert result.status_code == 200
+    assert result.headers["content-type"].startswith("application/octet-stream")
+    with io.BytesIO(result.content) as bio:
         with gzip.GzipFile(fileobj=bio) as gz:
             nii_bytes = gz.read()
     img = nib.Nifti1Image.from_bytes(nii_bytes)
     assert tuple(img.shape) == (8, 8, 4)
+
+
+def test_job_result_default_path_without_result_url():
+    """App falls back to GET /jobs/{id}/result when result_url is omitted."""
+    clear_jobs()
+    model_id = _seed_segmentation_model()
+    client = TestClient(app)
+    engine.run_inference = lambda _mid, data: (data > 0.5).astype(np.uint8)
+
+    job_id = _post_job(client, model_id).json()["job_id"]
+    _wait_job(client, job_id)
+    result = client.get(f"/jobs/{job_id}/result")
+    assert result.status_code == 200
+    assert len(result.content) > 0
+
+
+def test_jobs_accept_geometry_and_bake_affine():
+    clear_jobs()
+    model_id = _seed_segmentation_model()
+    client = TestClient(app)
+    engine.run_inference = lambda _mid, data: (data > 0.5).astype(np.uint8)
+
+    affine = [
+        2, 0, 0, 10,
+        0, 2, 0, 20,
+        0, 0, 3, 30,
+        0, 0, 0, 1,
+    ]
+    dims = (8, 8, 4)
+    job_id = _post_job(client, model_id, dims, geometry=_geometry(list(dims), affine)).json()["job_id"]
+    _wait_job(client, job_id)
+    result = client.get(f"/jobs/{job_id}/result")
+    with io.BytesIO(result.content) as bio:
+        with gzip.GzipFile(fileobj=bio) as gz:
+            nii_bytes = gz.read()
+    img = nib.Nifti1Image.from_bytes(nii_bytes)
+    np.testing.assert_allclose(img.affine, np.array(affine).reshape(4, 4))
+
+
+def test_cancel_job():
+    clear_jobs()
+    model_id = _seed_segmentation_model()
+    client = TestClient(app)
+    started = threading.Event()
+    release = threading.Event()
+
+    def _fake(_mid, input_data):
+        started.set()
+        release.wait(timeout=5)
+        return (input_data > 0.5).astype(np.uint8)
+
+    engine.run_inference = _fake
+    job_id = _post_job(client, model_id).json()["job_id"]
+    assert started.wait(timeout=5)
+    cancel = client.delete(f"/jobs/{job_id}")
+    assert cancel.status_code == 200
+    assert cancel.json()["status"] == "cancelled"
+    release.set()
+    poll = _wait_job(client, job_id)
+    assert poll.json()["status"] == "cancelled"
+    result = client.get(f"/jobs/{job_id}/result")
+    assert result.status_code == 409
 
 
 def test_get_job_not_found():
@@ -256,18 +348,28 @@ def test_get_job_not_found():
 
 
 def test_submit_job_rejects_bad_dimensions():
+    clear_jobs()
     model_id = _seed_segmentation_model()
     client = TestClient(app)
 
     response = client.post(
         "/jobs",
-        json={
-            "file_base64": _make_b64_volume([8, 8, 4]),
-            "dimensions": [8, 8],
-            "model_id": model_id,
-        },
+        files={"file": ("volume.raw", _raw_volume((8, 8, 4)), "application/octet-stream")},
+        data={"dimensions": "[8,8]", "model_id": model_id},
     )
     assert response.status_code == 400
+
+
+def test_job_poll_is_not_rate_limited():
+    clear_jobs()
+    model_id = _seed_segmentation_model()
+    client = TestClient(app)
+    engine.run_inference = lambda _mid, data: (data > 0.5).astype(np.uint8)
+    job_id = _post_job(client, model_id).json()["job_id"]
+    _wait_job(client, job_id)
+    for _ in range(80):
+        response = client.get(f"/jobs/{job_id}")
+        assert response.status_code == 200
 
 
 # ---- health, version, model detail tests ----

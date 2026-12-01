@@ -1,5 +1,5 @@
 import json
-from typing import Iterable, Tuple
+from typing import Iterable, Optional, Tuple
 
 import numpy as np
 
@@ -48,3 +48,29 @@ def parse_raw_volume(file_bytes: bytes, dims: Tuple[int, int, int], max_voxels: 
 
     volume = array.astype(np.float32, copy=False).reshape(dims)
     return volume
+
+
+def parse_affine(geometry_raw: Optional[str]) -> np.ndarray:
+    """Parse the app's `geometry` form field into a 4x4 row-major affine.
+
+    Missing or invalid geometry falls back to identity so legacy clients still work.
+    """
+    identity = np.eye(4, dtype=np.float64)
+    if not geometry_raw or not str(geometry_raw).strip():
+        return identity
+    try:
+        parsed = json.loads(geometry_raw)
+    except json.JSONDecodeError:
+        return identity
+    if not isinstance(parsed, dict):
+        return identity
+    raw = parsed.get("affine_row_major")
+    if raw is None:
+        return identity
+    if not isinstance(raw, (list, tuple)) or len(raw) != 16:
+        return identity
+    try:
+        values = [float(x) for x in raw]
+    except (TypeError, ValueError):
+        return identity
+    return np.array(values, dtype=np.float64).reshape(4, 4)

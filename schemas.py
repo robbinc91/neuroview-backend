@@ -67,10 +67,11 @@ class VersionResponse(BaseModel):
 
 
 class JobStatus(str, Enum):
-    PENDING = "pending"
+    QUEUED = "queued"
     RUNNING = "running"
     COMPLETED = "completed"
     FAILED = "failed"
+    CANCELLED = "cancelled"
 
 
 class PredictJsonRequest(BaseModel):
@@ -86,26 +87,16 @@ class PredictJsonRequest(BaseModel):
         return v
 
 
-class JobCreateRequest(BaseModel):
-    """Same shape as PredictJsonRequest — used for POST /jobs."""
-    file_base64: str
-    dimensions: List[int]
-    model_id: str
-
-    @field_validator("dimensions")
-    @classmethod
-    def dimensions_must_be_three(cls, v: List[int]) -> List[int]:
-        if len(v) != 3:
-            raise ValueError("dimensions must be a 3-element array [x, y, z]")
-        return v
-
-
 class JobResponse(BaseModel):
+    """Status payload consumed by neuroscan-ai `utils/inferenceJob.ts`."""
     job_id: str
+    id: str
     status: JobStatus
     model_id: str
+    progress: float = 0
     created_at: float
     started_at: Optional[float] = None
     completed_at: Optional[float] = None
-    result_nifti_base64: Optional[str] = None
+    result_url: Optional[str] = None
     error: Optional[str] = None
+    detail: Optional[str] = None

@@ -188,6 +188,7 @@ Uploads a raw voxel buffer and returns a segmentation mask.
   - `file`: raw binary voxel buffer (named `volume.raw`)
   - `dimensions`: JSON stringified array, e.g. `"[256,256,160]"`
   - `model_id`: model ID from `GET /models`
+  - `geometry` (optional): JSON string with `affine_row_major`, `space`, `notes`
 * **Response:** `Content-Type: application/octet-stream`, body is a `.nii.gz` file
 
 ### 4. Run Inference (JSON)
@@ -206,17 +207,18 @@ Same as `POST /predict` but accepts a JSON body with base64-encoded voxels.
 ```
 * **Response:** `Content-Type: application/octet-stream`, body is a `.nii.gz` file
 
-### 5. Async Job API
+### 5. Async Job API (NeuroScan desktop contract)
 
-Submit long-running inference jobs without blocking the HTTP connection.
+Same multipart body as `POST /predict`. The app posts here first and falls back to `/predict` only on 404/405.
 
-* **Submit:** `POST /jobs`
-  - Same JSON body as `POST /predict-json`
-  - Returns `200` with `{"job_id": "...", "status": "running", ...}`
+* **Submit:** `POST /jobs` (`multipart/form-data`: `file`, `dimensions`, `model_id`, optional `geometry`)
+  - Returns `200` with `{ "job_id", "id", "status": "queued", "progress": 0, ... }`
 * **Poll:** `GET /jobs/{job_id}`
-  - Returns `{"status": "running" | "completed" | "failed", ...}`
-  - Completed jobs include `result_nifti_base64` (base64-encoded `.nii.gz`)
-  - Failed jobs include `error` message
+  - `status`: `queued` | `running` | `completed` | `failed` | `cancelled`
+  - `progress`: 0–100
+  - completed jobs include `result_url` (`/jobs/{id}/result`)
+* **Result:** `GET /jobs/{job_id}/result` — NIfTI `.nii.gz` bytes
+* **Cancel:** `DELETE /jobs/{job_id}`
 
 ### 6. Utility Endpoints
 
